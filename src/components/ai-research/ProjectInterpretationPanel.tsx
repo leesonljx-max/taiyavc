@@ -210,6 +210,8 @@ export default function ProjectInterpretationPanel({ onBackHandlerChange }: Proj
   const PAGE_SIZE = 15
   // 提交后上传卡片 3D 翻转切换（正面表单 ⇄ 背面"提交中"）
   const [flipping, setFlipping] = useState(false)
+  // 「自动创建项目」：上传 BP + 访谈纪要后跳过分析链路，直接 AI 预填充 → 一键确认入库
+  const [quickCreate, setQuickCreate] = useState(false)
 
   const uploadInputRef = useRef<HTMLInputElement>(null)
 
@@ -371,6 +373,57 @@ export default function ProjectInterpretationPanel({ onBackHandlerChange }: Proj
     }
   }
 
+  /** BP 已上传且附了访谈纪要（文件或粘贴）→ 可走「自动创建项目」 */
+  const quickReady = bpFiles.length > 0 && (!!ivFile || !!ivText.trim())
+
+  /**
+   * 自动创建项目：上传 BP + 访谈纪要（不执行解读/问题清单/校验链路）
+   * → 详情页自动调用 AI 预填充 + BP 关键页截图 → 维护人一键确认创建到项目库
+   */
+  const handleQuickCreate = async () => {
+    if (busy || pasteBusy) return
+    if (bpFiles.length === 0) {
+      setError('请先上传 BP 文档')
+      return
+    }
+    if (!ivFile && !ivText.trim()) {
+      setError('自动创建项目需同时提供访谈纪要（上传文件或粘贴内容）')
+      return
+    }
+    setFlipping(true)
+    setBusy(true)
+    setError('')
+    try {
+      const fd = new FormData()
+      bpFiles.forEach(f => fd.append('files', f))
+      if (webLinks.trim()) fd.append('links', webLinks.trim())
+      if (projectName.trim()) fd.append('projectName', projectName.trim())
+      if (ivText.trim()) fd.append('interviewText', ivText.trim())
+      if (ivFile) fd.append('interviewFile', ivFile)
+      const res = await fetch('/api/project-interpretation/upload', { method: 'POST', body: fd })
+      const data = await res.json()
+      if (!res.ok) {
+        setError(data.error || '上传失败')
+        return
+      }
+      const id = data.interpretation.id as string
+      setProjectName('')
+      setBpFiles([])
+      setWebLinks('')
+      setIvText('')
+      setIvFile(null)
+      notifyLinkFailures(data.interpretation)
+      await fetchList()
+      setQuickCreate(true)
+      await fetchDetail(id)
+    } catch {
+      setError('网络错误')
+    } finally {
+      setBusy(false)
+      setFlipping(false)
+    }
+  }
+
   /**
    * 主提交按钮：点击后上传卡片 3D 翻转到背面（提交中），请求完成/失败后翻回。
    * 文档（多份）优先，其次粘贴文本/网页链接；访谈纪要（文件/粘贴/音频自动转写）随请求一并携带。
@@ -464,6 +517,8 @@ export default function ProjectInterpretationPanel({ onBackHandlerChange }: Proj
       onConclusion={() => runAction('conclusion', '生成综合结论')}
       onQuestionVerified={() => fetchDetail(detail.id)}
       onProjectCreated={() => fetchDetail(detail.id)}
+      quickCreate={quickCreate}
+      onQuickCreateHandled={() => setQuickCreate(false)}
     />
   )
   }
@@ -659,25 +714,39 @@ export default function ProjectInterpretationPanel({ onBackHandlerChange }: Proj
                 )}
               </details>
 
-              {/* 提交按钮 */}
+              {/* 提交按钮：左「自动创建项目」（BP + 纪要 → AI 预填充+截图 → 一键确认入库）· 右「提交并开始分析」 */}
               <div className="mt-3 pt-3 border-t border-hairline">
-                <button
-                  onClick={handleSubmit}
-                  disabled={busy || pasteBusy || (!bpFiles.length && !webLinks.trim() && pastedText.trim().length < 100)}
-                  className="btn-primary w-full justify-center text-xs"
-                >
-                  {(busy || pasteBusy)
-                    ? '提交中...'
-                    : (ivFile || ivText.trim())
-                      ? '🚀 提交并自动完成全部分析'
-                      : '🚀 提交并开始分析'}
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={handleQuickCreate}
+                    disabled={busy || pasteBusy || !quickReady}
+                    title={quickReady
+                      ? 'AI 提取 BP 与访谈纪要，预填充项目信息并截取 BP 关键页，确认后创建到项目库'
+                      : '需先上传 BP 并附访谈纪要（上传文件或粘贴内容）'}
+                    className="btn-secondary flex-1 justify-center text-xs"
+                  >
+                    {busy ? '处理中...' : '🤖 自动创建项目'}
+                  </button>
+                  <button
+                    onClick={handleSubmit}
+                    disabled={busy || pasteBusy || (!bpFiles.length && !webLinks.trim() && pastedText.trim().length < 100)}
+                    className="btn-primary flex-1 justify-center text-xs"
+                  >
+                    {(busy || pasteBusy)
+                      ? '提交中...'
+                      : (ivFile || ivText.trim())
+                        ? '🚀 提交并自动完成全部分析'
+                        : '🚀 提交并开始分析'}
+                  </button>
+                </div>
                 <p className="mt-1.5 text-[10px] text-ink-faint text-center">
-                  {(ivFile || ivText.trim())
-                    ? '已附纪要：自动执行 解读 → 问题清单 → 校对 → 结论'
-                    : bpFiles.length || webLinks.trim() || pastedText.trim().length >= 100
-                      ? '仅文档/链接：进入项目页手动执行各步骤'
-                      : '请先选择文档、填写网页链接（或粘贴项目文本）'}
+                  {quickReady
+                    ? '自动创建项目：AI 预填充 + BP 关键页截图 → 确认后入库（不执行解读链路）'
+                    : (ivFile || ivText.trim())
+                      ? '已附纪要：自动执行 解读 → 问题清单 → 校对 → 结论'
+                      : bpFiles.length || webLinks.trim() || pastedText.trim().length >= 100
+                        ? '仅文档/链接：进入项目页手动执行各步骤；再附访谈纪要即可「自动创建项目」'
+                        : '请先选择文档、填写网页链接（或粘贴项目文本）'}
                 </p>
               </div>
             </div>
@@ -685,9 +754,9 @@ export default function ProjectInterpretationPanel({ onBackHandlerChange }: Proj
             {/* 背面：提交中状态（翻转后显示） */}
             <div className="flip-face flip-face-back bg-gradient-to-br from-primary-600 to-primary-800 rounded-2xl text-center px-6">
               <span className="animate-spin rounded-full h-10 w-10 border-4 border-white/30 border-t-white" />
-              <p className="mt-4 text-sm font-bold text-white">🚀 已提交，正在启动分析</p>
+              <p className="mt-4 text-sm font-bold text-white">🚀 已提交，正在处理</p>
               <p className="mt-1.5 text-[11px] text-white/70 leading-relaxed">
-                解读项目 → 生成问题清单 → 访谈校对 → 分析结论
+                上传文档与访谈纪要 → AI 提取项目信息
               </p>
             </div>
           </div>
@@ -839,6 +908,8 @@ function Detail({
   onConclusion,
   onQuestionVerified,
   onProjectCreated,
+  quickCreate,
+  onQuickCreateHandled,
 }: {
   detail: InterpretationDetail
   busy: boolean
@@ -851,6 +922,9 @@ function Detail({
   onConclusion: () => void
   onQuestionVerified: () => void
   onProjectCreated: () => void
+  /** 上传卡片「自动创建项目」触发：进入详情后立即 AI 预填充（跳过访谈校验前置） */
+  quickCreate?: boolean
+  onQuickCreateHandled?: () => void
 }) {
   const interpretation = useMemoParse<InterpretationResult>(detail.interpretationJson)
   const verification = useMemoParse<VerificationView>(detail.verificationJson)
@@ -883,6 +957,8 @@ function Detail({
   const [creating, setCreating] = useState(false)
   const [createErr, setCreateErr] = useState('')
   const [createdProjectId, setCreatedProjectId] = useState<string | null>(null)
+  // 快速创建模式（上传卡片「自动创建项目」）：预填充与创建均跳过访谈校验前置要求
+  const [quickMode, setQuickMode] = useState(false)
   const promptedRef = useRef<string | null>(null)
   useEffect(() => {
     setCreatedProjectId(detail.linkedProjectId)
@@ -900,12 +976,16 @@ function Detail({
   }, [detail.id, detail.verifyStatus, detail.conclusionJson, detail.linkedProjectId])
 
   /** 第一步：AI 预取填充信息（排版化提取 + BP 关键页图片，不创建项目）→ 打开预填充表单 */
-  const handleStartFill = async () => {
+  const handleStartFill = async (quick = quickMode) => {
     if (draftLoading) return
     setDraftLoading(true)
     setDraftErr('')
+    setQuickMode(quick)
     try {
-      const res = await fetch(`/api/project-interpretation/${detail.id}/create-project/draft`, { method: 'POST' })
+      const res = await fetch(
+        `/api/project-interpretation/${detail.id}/create-project/draft${quick ? '?quick=1' : ''}`,
+        { method: 'POST' }
+      )
       const data = await res.json()
       if (!res.ok) {
         setDraftErr(data.error || 'AI 提取失败')
@@ -957,15 +1037,18 @@ function Detail({
     setCreating(true)
     setCreateErr('')
     try {
-      const res = await fetch(`/api/project-interpretation/${detail.id}/create-project`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...createForm,
-          investmentValuation: createForm.investmentValuation ? Number(createForm.investmentValuation) : null,
-          bpImages,
-        }),
-      })
+      const res = await fetch(
+        `/api/project-interpretation/${detail.id}/create-project${quickMode ? '?quick=1' : ''}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...createForm,
+            investmentValuation: createForm.investmentValuation ? Number(createForm.investmentValuation) : null,
+            bpImages,
+          }),
+        }
+      )
       const data = await res.json()
       if (!res.ok) {
         setCreateErr(data.error || '创建失败')
@@ -982,6 +1065,16 @@ function Detail({
       setCreating(false)
     }
   }
+
+  // 上传卡片「自动创建项目」：进入详情立即 AI 预填充（仅触发一次；已入项目库则跳过）
+  const quickStartedRef = useRef(false)
+  useEffect(() => {
+    if (!quickCreate || quickStartedRef.current || detail.linkedProjectId) return
+    quickStartedRef.current = true
+    onQuickCreateHandled?.()
+    handleStartFill(true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quickCreate, detail.linkedProjectId])
 
   // 批量访谈校验（一次上传，自动校验全部问题并生成结论）
   const [ivOpen, setIvOpen] = useState(false)
@@ -1073,7 +1166,7 @@ function Detail({
               >
                 {detail.verifyStatus === 'RUNNING' ? '校验中...' : detail.verifyStatus === 'DONE' ? '重新上传访谈纪要' : '上传访谈纪要'}
               </button>
-              {!createdProjectId && detail.verifyStatus === 'DONE' && detail.conclusionJson && (
+              {!createdProjectId && (quickMode || (detail.verifyStatus === 'DONE' && detail.conclusionJson)) && (
                 <button
                   onClick={() => { setDraftErr(''); setCreateErr(''); setCreateModalOpen(true) }}
                   className="btn-primary text-xs"
@@ -1524,7 +1617,7 @@ function Detail({
                 )}
                 <div className="flex items-center gap-2 pt-1">
                   <button
-                    onClick={handleStartFill}
+                    onClick={() => handleStartFill()}
                     disabled={draftLoading}
                     className="btn-primary flex-1 justify-center text-sm"
                   >

@@ -609,22 +609,24 @@ export default function ProjectListPage() {
       {/* ════════════ 项目视图（项目库 / 我的项目）════════════ */}
       {tab !== 'leads' && tab !== 'ai-leads' && (
         <>
-          {/* 统计卡片区域 - 项目库 + 7个阶段 */}
-          <div className="stat-3d-row grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-4 mb-6">
+          {/* 统计卡片区域 - 项目库 + 7个阶段
+              列数随可用宽度自适应（auto-fit + 最小宽度）：浏览器缩放/窗口拉伸时卡片随之变宽或换行，
+              保证数字与阶段名始终完整显示，不被压缩或截断 */}
+          <div className="stat-3d-row grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-4 mb-6">
             {/* 项目总数卡片（服务端 facets 统计，不随分页截断；随行业/年份筛选联动） */}
             <button
               onClick={() => setSelectedStage('all')}
-              className={`bg-surface rounded-2xl p-5 shadow-soft transition-all-smooth text-left ${
+              className={`bg-surface rounded-2xl p-4 xl:p-5 shadow-soft transition-all-smooth text-left ${
                 selectedStage === 'all' ? 'ring-2 ring-primary-200' : 'hover:shadow-soft-lg'
               }`}
             >
               <div className="flex items-center gap-3">
-                <div className={`icon-3d-tile w-11 h-11 rounded-full ${stageCardStyles.all} flex items-center justify-center flex-shrink-0`}>
+                <div className={`icon-3d-tile w-10 h-10 xl:w-11 xl:h-11 rounded-full ${stageCardStyles.all} flex items-center justify-center flex-shrink-0`}>
                   {stageIcons.all}
                 </div>
                 <div className="min-w-0">
-                  <div className="text-2xl font-bold text-ink tracking-tight">{facets.totalCount}</div>
-                  <div className="text-xs text-ink-muted">项目总数</div>
+                  <div className="text-2xl font-bold text-ink tracking-tight whitespace-nowrap">{facets.totalCount}</div>
+                  <div className="text-xs text-ink-muted leading-snug">项目总数</div>
                 </div>
               </div>
             </button>
@@ -634,17 +636,17 @@ export default function ProjectListPage() {
               <button
                 key={stage}
                 onClick={() => setSelectedStage(selectedStage === stage ? 'all' : stage)}
-                className={`bg-surface rounded-2xl p-5 shadow-soft transition-all-smooth text-left ${
+                className={`bg-surface rounded-2xl p-4 xl:p-5 shadow-soft transition-all-smooth text-left ${
                   selectedStage === stage ? 'ring-2 ring-primary-200' : 'hover:shadow-soft-lg'
                 }`}
               >
                 <div className="flex items-center gap-3">
-                  <div className={`icon-3d-tile w-11 h-11 rounded-full ${stageCardStyles[stage]} flex items-center justify-center flex-shrink-0`}>
+                  <div className={`icon-3d-tile w-10 h-10 xl:w-11 xl:h-11 rounded-full ${stageCardStyles[stage]} flex items-center justify-center flex-shrink-0`}>
                     {stageIcons[stage]}
                   </div>
                   <div className="min-w-0">
-                    <div className="text-2xl font-bold text-ink tracking-tight">{stageCount(stage)}</div>
-                    <div className="text-xs text-ink-muted truncate">{followStageLabels[stage]}</div>
+                    <div className="text-2xl font-bold text-ink tracking-tight whitespace-nowrap">{stageCount(stage)}</div>
+                    <div className="text-xs text-ink-muted leading-snug">{followStageLabels[stage]}</div>
                   </div>
                 </div>
               </button>

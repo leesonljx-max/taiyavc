@@ -876,3 +876,102 @@ test('create-project：BP 原文自动转存到项目文档（ProjectDocument + 
   await unlink(join(process.cwd(), 'public', 'project-docs', copiedName))
   await unlink(join(dir, uniqueName))
 })
+
+test('create-project quick 模式：未完成访谈校验时凭 BP + 访谈纪要直接预填充并创建；缺纪要 400；非 quick 仍 400', async () => {
+  asUser()
+
+  mockState.fetchHandler = (url, body) => {
+    const system = String((body.messages as Array<{ content: string }>)[0]?.content || '')
+    if (system.includes('项目库创建模板')) {
+      return chatCompletions(
+        JSON.stringify({
+          name: '光子芯片',
+          companyFullName: '光子芯片科技有限公司',
+          industry: '半导体芯片',
+          companyPosition: '硅光计算芯片',
+          mainProducts: '1. **硅光计算加速芯片**',
+          coreAdvantage: '1. 硅光路线',
+          coreTeam: '1. 张三——创始人',
+          description: '硅光计算芯片项目',
+          financingRound: 'A轮',
+          totalAmount: '2亿',
+          investmentValuation: 8,
+        })
+      )
+    }
+    return chatCompletions('{}')
+  }
+
+  const payload = {
+    name: '光子芯片',
+    companyFullName: '光子芯片科技有限公司',
+    industry: '半导体芯片',
+    companyPosition: '硅光计算芯片',
+    mainProducts: '1. **硅光计算加速芯片**',
+    coreAdvantage: '1. 硅光路线',
+    coreTeam: '1. 张三——创始人',
+    description: '硅光计算芯片项目',
+    financingRound: 'A轮',
+    totalAmount: '2亿',
+    investmentValuation: 8,
+    targetDate: '2026-10-01',
+  }
+  const jsonPost = (url: string) =>
+    post(url, { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+
+  // 非 quick：未完成访谈校验 → 400
+  let res: Response = await CREATE_DRAFT(post(`http://t/api/project-interpretation/${recordId}/create-project/draft`), { params: { id: recordId } })
+  assert.equal(res.status, 400)
+  assert.match((await res.json()).error, /先完成访谈校验/)
+  res = await CREATE_PROJECT(jsonPost(`http://t/api/project-interpretation/${recordId}/create-project`), { params: { id: recordId } })
+  assert.equal(res.status, 400)
+
+  // quick 但无访谈纪要 → 400
+  res = await CREATE_DRAFT(post(`http://t/api/project-interpretation/${recordId}/create-project/draft?quick=1`), { params: { id: recordId } })
+  assert.equal(res.status, 400)
+  assert.match((await res.json()).error, /BP 文档与访谈纪要/)
+  res = await CREATE_PROJECT(jsonPost(`http://t/api/project-interpretation/${recordId}/create-project?quick=1`), { params: { id: recordId } })
+  assert.equal(res.status, 400)
+
+  // 补访谈纪要（上传卡片「自动创建项目」的场景：BP + 纪要一起上传）
+  await prisma.projectInterpretation.update({
+    where: { id: recordId },
+    data: { interviewText: '访谈纪要：良率 85%，在谈订单约 5000 万，团队来自清华。' },
+  })
+
+  // quick 预填充 → 200
+  res = await CREATE_DRAFT(post(`http://t/api/project-interpretation/${recordId}/create-project/draft?quick=1`), { params: { id: recordId } })
+  assert.equal(res.status, 200)
+  const draftBody = await res.json()
+  assert.equal(draftBody.draft.name, '光子芯片')
+  assert.match(draftBody.draft.mainProducts, /硅光计算加速芯片/)
+  assert.ok(draftBody.defaultTargetDate)
+  // 预填充阶段不落库
+  assert.equal(await prisma.project.count({ where: { name: '光子芯片' } }), 0)
+
+  // 非 quick 创建仍被拦截
+  res = await CREATE_PROJECT(jsonPost(`http://t/api/project-interpretation/${recordId}/create-project`), { params: { id: recordId } })
+  assert.equal(res.status, 400)
+
+  // quick 一键确认创建 → 项目入库（初聊阶段）+ 回写关联
+  res = await CREATE_PROJECT(jsonPost(`http://t/api/project-interpretation/${recordId}/create-project?quick=1`), { params: { id: recordId } })
+  assert.equal(res.status, 200)
+  const body = await res.json()
+  assert.ok(body.projectId)
+
+  const project = await prisma.project.findUnique({ where: { id: body.projectId } })
+  assert.ok(project)
+  assert.equal(project!.name, '光子芯片')
+  assert.equal(project!.industry, '半导体芯片')
+  assert.equal(project!.followStage, 'INITIAL_TALK')
+  assert.equal(project!.createdById, userId)
+  assert.ok(project!.mainProducts!.includes('<strong>硅光计算加速芯片</strong>'))
+
+  const record = await prisma.projectInterpretation.findUnique({ where: { id: recordId } })
+  assert.equal(record!.linkedProjectId, body.projectId)
+
+  // 重复创建 → 400（已入项目库）
+  res = await CREATE_PROJECT(jsonPost(`http://t/api/project-interpretation/${recordId}/create-project?quick=1`), { params: { id: recordId } })
+  assert.equal(res.status, 400)
+  assert.match((await res.json()).error, /已创建/)
+})

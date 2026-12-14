@@ -32,9 +32,11 @@ function extractCompanyFullName(searchTexts: string[], projectName: string): str
  * PDF/PPTX 按页提取 → AI 标注 keyPages → 渲染关键页图片（BP 原文图+文字一起预填）。
  * 返回 draft + bpImages 供前端预填充创建表单，由维护人补全必填项后确认创建。
  * 重名时返回 409（前端提示先处理同名项目）。
+ * ?quick=1（上传卡片「自动创建项目」）：跳过"已完成访谈校验+综合结论"前置要求，
+ * 但要求记录中同时存在 BP 文本与访谈纪要。
  */
 export async function POST(
-  _request: Request,
+  request: Request,
   { params }: { params: { id: string } }
 ) {
   try {
@@ -47,11 +49,18 @@ export async function POST(
     if (!record || record.userId !== session.user.id) {
       return NextResponse.json({ error: '记录不存在' }, { status: 404 })
     }
+    const quick = new URL(request.url).searchParams.get('quick') === '1'
     if (record.linkedProjectId) {
       return NextResponse.json({ error: '该项目已创建到项目库', projectId: record.linkedProjectId }, { status: 400 })
     }
     if (record.verifyStatus !== 'DONE' || !record.conclusionJson) {
-      return NextResponse.json({ error: '请先完成访谈校验并生成综合结论后再创建到项目库' }, { status: 400 })
+      if (!quick) {
+        return NextResponse.json({ error: '请先完成访谈校验并生成综合结论后再创建到项目库' }, { status: 400 })
+      }
+      // 快速创建：BP 原文与访谈纪要缺一不可（否则 AI 提取缺少关键材料）
+      if (!record.documentText?.trim() || !record.interviewText?.trim()) {
+        return NextResponse.json({ error: '自动创建项目需要同时提供 BP 文档与访谈纪要' }, { status: 400 })
+      }
     }
 
     // ── BP 按页文本（PDF/PPTX；带 [第N页] 标记供 AI 标注 keyPages） ──
@@ -71,10 +80,12 @@ export async function POST(
       try { interpretation = JSON.parse(record.interpretationJson) } catch { interpretation = null }
     }
     let conclusionSummary = ''
-    try {
-      const c = JSON.parse(record.conclusionJson) as OverallConclusion
-      conclusionSummary = [c.summary, ...(c.dimensions || []).map(d => `${d.aspect}：${d.conclusion}`)].join('；')
-    } catch { /* 结论解析失败不阻塞 */ }
+    if (record.conclusionJson) {
+      try {
+        const c = JSON.parse(record.conclusionJson) as OverallConclusion
+        conclusionSummary = [c.summary, ...(c.dimensions || []).map(d => `${d.aspect}：${d.conclusion}`)].join('；')
+      } catch { /* 结论解析失败不阻塞 */ }
+    }
 
     const draft = await runProjectDraftExtraction({
       projectName: record.projectName,

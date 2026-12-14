@@ -59,6 +59,8 @@ const RICH_FIELDS = ['mainProducts', 'coreAdvantage', 'coreTeam', 'financialData
  * - 富文本字段：markdown（分点+**加粗**）→ HTML 入库；bpImages 追加 <img>（BP 原文图）
  * - 必填校验：项目名称/所处行业/公司定位/融资金额/投资估值/初聊日期（与项目库新建页一致）
  * - 重名 409 拦截；创建后自动把 BP 原文转存到项目文档并回写 linkedProjectId（防重复创建）
+ * - ?quick=1（上传卡片「自动创建项目」）：跳过"已完成访谈校验+综合结论"前置要求，
+ *   但要求记录中同时存在 BP 文本与访谈纪要
  */
 export async function POST(
   request: Request,
@@ -77,8 +79,15 @@ export async function POST(
     if (record.linkedProjectId) {
       return NextResponse.json({ error: '该项目已创建到项目库', projectId: record.linkedProjectId }, { status: 400 })
     }
+    const quick = new URL(request.url).searchParams.get('quick') === '1'
     if (record.verifyStatus !== 'DONE' || !record.conclusionJson) {
-      return NextResponse.json({ error: '请先完成访谈校验并生成综合结论后再创建到项目库' }, { status: 400 })
+      if (!quick) {
+        return NextResponse.json({ error: '请先完成访谈校验并生成综合结论后再创建到项目库' }, { status: 400 })
+      }
+      // 快速创建：BP 原文与访谈纪要缺一不可（否则项目信息缺少关键材料）
+      if (!record.documentText?.trim() || !record.interviewText?.trim()) {
+        return NextResponse.json({ error: '自动创建项目需要同时提供 BP 文档与访谈纪要' }, { status: 400 })
+      }
     }
 
     // ── 表单数据与必填校验（与项目库新建页口径一致） ──

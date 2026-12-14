@@ -969,3 +969,43 @@ test('AI 分析：仍有资料在后台识别时拒绝分析并给出提示', as
   const body = await res.json()
   assert.match(body.error, /正在后台识别/)
 })
+
+test('投后列表：返回项目维护人 owner 与 maintainers 筛选项（仅可见项目、按人去重）', async () => {
+  // 另一个投后项目由路人经理维护
+  const otherProjectId = (await prisma.project.create({
+    data: {
+      name: `D5测试项目B${SUFFIX}`,
+      totalAmount: '800万',
+      targetDate: new Date(),
+      followStage: 'POST_INVESTMENT',
+      createdById: outsiderId,
+    },
+  })).id
+
+  // 维护经理：只看得到自己维护的项目
+  asManager()
+  const mine = await (await PI_LIST()).json()
+  assert.equal(mine.projects.length, 1)
+  assert.equal(mine.projects[0].id, projectId)
+  assert.equal(mine.projects[0].owner.id, managerId)
+  assert.equal(mine.projects[0].owner.name, '维护经理')
+  assert.deepEqual(mine.maintainers, [{ id: managerId, name: '维护经理' }])
+
+  // 投资合伙人：可见全部 → 筛选项含两位维护人
+  asUser(managerId, 'INVESTMENT_PARTNER')
+  const all = await (await PI_LIST()).json()
+  assert.equal(all.projects.length, 2)
+  const names = all.maintainers.map((m: { name: string }) => m.name).sort()
+  assert.deepEqual(names, ['维护经理', '路人经理'].sort())
+  const other = all.projects.find((p: { id: string }) => p.id === otherProjectId)
+  assert.ok(other)
+  assert.equal(other.owner.id, outsiderId)
+  assert.equal(other.owner.name, '路人经理')
+
+  // 路人经理：仅自己的项目
+  asUser(outsiderId, 'INVESTMENT_MANAGER')
+  const outsiderList = await (await PI_LIST()).json()
+  assert.equal(outsiderList.projects.length, 1)
+  assert.equal(outsiderList.projects[0].id, otherProjectId)
+  assert.deepEqual(outsiderList.maintainers, [{ id: outsiderId, name: '路人经理' }])
+})

@@ -58,6 +58,8 @@ export async function GET() {
         id: true, name: true, companyFullName: true, industry: true, totalAmount: true,
         postInvestFund: true, postInvestAmount: true, postInvestDate: true, postInvestConfirmed: true,
         createdById: true, updatedAt: true,
+        // 项目维护人（接手后 createdById 同步变更）
+        createdBy: { select: { id: true, name: true, email: true } },
         members: { select: { userId: true } },
       },
       orderBy: { updatedAt: 'desc' },
@@ -94,6 +96,10 @@ export async function GET() {
         investment: p.postInvestConfirmed
           ? { fund: p.postInvestFund, amount: p.postInvestAmount, date: p.postInvestDate }
           : null,
+        owner: {
+          id: p.createdBy.id,
+          name: p.createdBy.name || p.createdBy.email || '未知用户',
+        },
         docCount,
         latestPeriod: latestAnalysisRecord?.period || null,
         latestSummary: analysis?.executive_summary || null,
@@ -102,6 +108,15 @@ export async function GET() {
         updatedAt: p.updatedAt.toISOString(),
       })
     }
+
+    // 项目维护人筛选项（仅当前可见项目的维护人，去重后按姓名排序）
+    const maintainerMap = new Map<string, string>()
+    for (const p of visible) {
+      maintainerMap.set(p.createdBy.id, p.createdBy.name || p.createdBy.email || '未知用户')
+    }
+    const maintainers = [...maintainerMap.entries()]
+      .map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
 
     return NextResponse.json({
       projects: items,
@@ -113,6 +128,7 @@ export async function GET() {
         riskCount,
       },
       funds: await getAvailableFunds(),
+      maintainers,
     })
   } catch (error) {
     console.error('Post-investment list error:', error)

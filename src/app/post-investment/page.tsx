@@ -13,6 +13,8 @@ interface PostInvestProject {
   industry: string | null
   totalAmount: string
   investment: { fund: string | null; amount: number | null; date: string | null } | null
+  /** 项目维护人（接手后同步变更） */
+  owner: { id: string; name: string } | null
   docCount: number
   latestPeriod: string | null
   latestSummary: string | null
@@ -25,6 +27,7 @@ interface ListData {
   projects: PostInvestProject[]
   stats: { total: number; quarter: string; submitted: number; pending: number; riskCount: number }
   funds: string[]
+  maintainers: Array<{ id: string; name: string }>
 }
 
 /** 投资日期 YYYY-MM → 「2024年12月」 */
@@ -43,6 +46,8 @@ export default function PostInvestmentPage() {
   const [error, setError] = useState('')
   // 基金筛选
   const [fundFilter, setFundFilter] = useState('')
+  // 项目维护人筛选
+  const [ownerFilter, setOwnerFilter] = useState('')
 
   useEffect(() => {
     if (status === 'loading' || !session) return
@@ -68,8 +73,11 @@ export default function PostInvestmentPage() {
   }, [session, status])
 
   const stats = data?.stats
-  // 按投资基金筛选（空 = 全部）
-  const filteredProjects = (data?.projects || []).filter(p => !fundFilter || p.investment?.fund === fundFilter)
+  // 按投资基金 + 项目维护人筛选（空 = 全部）
+  const filteredProjects = (data?.projects || []).filter(p =>
+    (!fundFilter || p.investment?.fund === fundFilter) &&
+    (!ownerFilter || p.owner?.id === ownerFilter)
+  )
 
   return (
     <DashboardLayout title="投后管理" subtitle="投后项目的季度经营报告与 AI 经营分析" actions={<SkillPanelLauncher scene="post-investment" />}>
@@ -115,7 +123,7 @@ export default function PostInvestmentPage() {
           投后项目
           <span className="text-sm font-normal text-ink-faint ml-2">{filteredProjects.length || 0} 个</span>
         </h2>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 flex-wrap">
           <select
             value={fundFilter}
             onChange={e => setFundFilter(e.target.value)}
@@ -124,6 +132,22 @@ export default function PostInvestmentPage() {
             <option value="">全部基金</option>
             {(data?.funds || []).map(f => <option key={f} value={f}>{f}</option>)}
           </select>
+          <select
+            value={ownerFilter}
+            onChange={e => setOwnerFilter(e.target.value)}
+            className="px-3 py-1.5 text-xs rounded-full border border-hairline bg-surface text-ink hover:bg-gray-50 focus:outline-none focus:border-primary-300 transition-colors"
+          >
+            <option value="">全部维护人</option>
+            {(data?.maintainers || []).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+          </select>
+          {(fundFilter || ownerFilter) && (
+            <button
+              onClick={() => { setFundFilter(''); setOwnerFilter('') }}
+              className="px-3 py-1.5 text-xs rounded-full border border-hairline bg-surface text-ink-muted hover:text-ink hover:bg-gray-50 transition-colors"
+            >
+              重置筛选
+            </button>
+          )}
           <span className="text-xs text-ink-faint hidden lg:inline">点击卡片进入投后档案（上传 / AI 分析 / 指标趋势）</span>
         </div>
       </div>
@@ -146,6 +170,16 @@ export default function PostInvestmentPage() {
           </div>
           <h3 className="text-lg font-bold text-ink mb-2">暂无投后阶段项目</h3>
           <p className="text-ink-muted">项目进入投后阶段（交割完成）后将自动显示在此列表</p>
+        </div>
+      ) : filteredProjects.length === 0 ? (
+        <div className="bg-surface rounded-2xl shadow-soft p-12 text-center">
+          <p className="text-sm text-ink-muted mb-3">当前筛选条件下没有匹配的投后项目</p>
+          <button
+            onClick={() => { setFundFilter(''); setOwnerFilter('') }}
+            className="btn-secondary text-xs"
+          >
+            重置筛选
+          </button>
         </div>
       ) : (
         <div className="space-y-2">
@@ -170,6 +204,11 @@ export default function PostInvestmentPage() {
                   </>
                 ) : (
                   <span className="text-[10px] text-ink-faint whitespace-nowrap flex-shrink-0">投资信息未填写</span>
+                )}
+                {p.owner && (
+                  <span className="pill bg-gray-50 text-ink-muted whitespace-nowrap flex-shrink-0" title="项目维护人">
+                    👤 {p.owner.name}
+                  </span>
                 )}
                 <div className="flex-1"></div>
                 <span className={`pill whitespace-nowrap flex-shrink-0 ${p.submittedThisQuarter ? 'bg-emerald-50 text-emerald-600' : 'bg-amber-50 text-amber-600'}`}>
